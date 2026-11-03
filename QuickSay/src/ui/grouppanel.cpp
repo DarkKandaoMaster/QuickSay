@@ -32,6 +32,12 @@ const int kPanelItemHeight = 40; // 面板里每个分组多高（含上下各 2
 const int kPanelItemTextMargin = 12; // 估算分组名会不会被截断时，给外边距和边框预留的宽度，宁可多报也别漏报
 const int kHoverPollIntervalMs = 120;
 
+// 鼠标键直接问系统：QApplication::mouseButtons() 是 Qt 自己记的，松开时消息没到 Qt 就会一直以为左键按着，
+// 面板就再也收不回去（实测抓到过：Qt 说左键按着、GetAsyncKeyState 说没按）
+bool mouseButtonDown() {
+    return (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000;
+}
+
 } // namespace
 
 GroupButton::GroupButton(QWidget *parent) : QPushButton(parent) {
@@ -322,11 +328,17 @@ void GroupPanel::hideIfIdle() {
     if (!window_->isVisible()) return;
     if (Settings::groupPanelAlwaysVisible()) return;
     if (hovering_ || mainWindow_->navigator()->groupInertiaActive()) return;
-    // 右键菜单开着、或者正按着鼠标拖分组时不收；轮询发现计时器停了会重新计时。
-    // 鼠标键直接问系统：QApplication::mouseButtons() 是 Qt 自己记的，松开时消息没到 Qt 就会一直以为左键按着，
-    // 面板就再也收不回去（实测抓到过：Qt 说左键按着、GetAsyncKeyState 说没按）
-    const bool mousePressed = (GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON) | GetAsyncKeyState(VK_MBUTTON)) & 0x8000;
-    if (QApplication::activePopupWidget() || mousePressed) return;
+    // 右键菜单开着、或者正按着鼠标拖分组时不收；轮询发现计时器停了会重新计时
+    if (QApplication::activePopupWidget() || mouseButtonDown()) return;
+    hide();
+}
+
+// 按 ↑↓ 是用户明确在用键盘浏览短语，面板该收。不看 hovering_：用方向键翻组时面板就弹在鼠标脚下，
+// 鼠标根本没动过，那不算悬停；看了它，鼠标恰好停在面板或按钮范围里时面板就收不掉
+void GroupPanel::hideForKeyboard() {
+    if (!window_->isVisible()) return;
+    if (Settings::groupPanelAlwaysVisible()) return;
+    if (QApplication::activePopupWidget() || mouseButtonDown()) return; // 正在用右键菜单或拖分组，别打断
     hide();
 }
 

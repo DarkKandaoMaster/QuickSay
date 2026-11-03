@@ -9,9 +9,10 @@
 #include <QSignalSpy>
 #include <QTest>
 
-// PhraseNavigator 会调分组面板的这两个函数；测试里没有面板（指针为空），只是让链接通过，不用把整个主窗口拉进来
+// PhraseNavigator 会调分组面板的这几个函数；测试里没有面板（指针为空），只是让链接通过，不用把整个主窗口拉进来
 void GroupPanel::show() {}
 void GroupPanel::hideIfIdle() {}
+void GroupPanel::hideForKeyboard() {}
 
 class UiTest : public QObject {
     Q_OBJECT

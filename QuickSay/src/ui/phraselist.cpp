@@ -324,6 +324,7 @@ bool PhraseNavigator::groupInertiaActive() const {
 // 惯性一没，分组面板就该收起来（除非鼠标还悬在上面）
 void PhraseNavigator::clearGroupInertia() {
     groupInertia_ = false;
+    inertiaTimer_.stop();
     if (panel_) panel_->hideIfIdle();
 }
 
@@ -335,7 +336,11 @@ void PhraseNavigator::selectVisibleWithSafeArea(int index, int direction) {
 }
 
 void PhraseNavigator::moveVertical(int direction) {
-    clearGroupInertia(); // 不管按键来自键盘钩子还是搜索模式里的 Qt 事件，上下浏览都立刻清掉翻组惯性
+    // 不管按键来自键盘钩子还是搜索模式里的 Qt 事件，上下浏览都立刻清掉翻组惯性、收起分组面板。
+    // 不走 clearGroupInertia：那条经 hideIfIdle，鼠标恰好停在面板上时会被当成悬停而收不掉
+    groupInertia_ = false;
+    inertiaTimer_.stop();
+    if (panel_) panel_->hideForKeyboard();
     const QVector<QListWidgetItem *> items = list_->visibleItems();
     if (items.isEmpty()) return;
     const int current = items.indexOf(list_->currentItem());

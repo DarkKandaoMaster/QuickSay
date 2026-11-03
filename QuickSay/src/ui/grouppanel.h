@@ -52,6 +52,7 @@ class GroupPanelWindow : public QListWidget {
 
 // 分组按钮和分组面板的行为：悬停弹出、移开延时收起、跟随当前分组、拖动排序、右键菜单。
 // 面板该不该留着只看两条：鼠标悬在按钮或面板上，或者翻组惯性还没过。
+// 按 ↑↓ 时例外，不管悬停一律收起（hideForKeyboard）。
 class GroupPanel : public QObject {
     Q_OBJECT
 
@@ -62,6 +63,8 @@ class GroupPanel : public QObject {
     void show();
     void hide();
     void hideIfIdle();
+    // 按 ↑↓ 浏览短语时调：不管鼠标悬没悬停都收起
+    void hideForKeyboard();
     // 让面板跟上“始终显示分组面板”开关
     void applyAlwaysVisible();
     // 按分组列表重建面板内容（分组增删、改名、排序之后调用）
