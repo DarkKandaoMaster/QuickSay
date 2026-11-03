@@ -10,9 +10,13 @@
 #include "ui/stylesheets.h"
 
 #include <QApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QImageReader>
 #include <QKeyEvent>
 #include <QKeySequenceEdit>
 #include <QLabel>
+#include <QMimeData>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QTextBrowser>
@@ -25,6 +29,49 @@ class QWidget;
 // “如何更高级地输入？”帮助窗口，在 parent 右下方 30px 处打开，关闭后自动销毁
 void showAdvancedInputHelp(QWidget *parent);
 
+namespace {
+
+// 资源管理器里复制的文件在剪贴板里只有文件 URL、没有文本，QPlainTextEdit 默认粘不进任何东西，
+// 这里转成 <img>/<file> 标签。路径里的空格不用加引号，parseFileTag 只去首尾空白
+class PhraseTextEdit : public QPlainTextEdit {
+  public:
+    using QPlainTextEdit::QPlainTextEdit;
+
+  protected:
+    bool canInsertFromMimeData(const QMimeData *source) const override {
+        return isLocalFiles(source) || QPlainTextEdit::canInsertFromMimeData(source);
+    }
+
+    void insertFromMimeData(const QMimeData *source) override {
+        if (!isLocalFiles(source)) {
+            QPlainTextEdit::insertFromMimeData(source);
+            return;
+        }
+        // 和悬停提示能画出来的图片保持一致，所以按 QImageReader 支持的格式认图片
+        static const QList<QByteArray> imageFormats = QImageReader::supportedImageFormats();
+        QString tags;
+        for (const QUrl &url : source->urls()) {
+            const QString path = QDir::toNativeSeparators(url.toLocalFile());
+            const bool isImg = imageFormats.contains(QFileInfo(path).suffix().toLower().toLatin1());
+            tags += QString(isImg ? "<img %1>" : "<file %1>").arg(path);
+        }
+        textCursor().insertText(tags);
+        ensureCursorVisible();
+    }
+
+  private:
+    static bool isLocalFiles(const QMimeData *source) {
+        if (!source->hasUrls()) return false;
+        const QList<QUrl> urls = source->urls();
+        if (urls.isEmpty()) return false;
+        for (const QUrl &url : urls)
+            if (!url.isLocalFile()) return false;
+        return true;
+    }
+};
+
+} // namespace
+
 PhraseEditorWindow::PhraseEditorWindow(Mode mode, MainWindow *mainWindow, HotkeyRegistry &hotkeys)
     : QWidget(nullptr), mode_(mode), mainWindow_(mainWindow), hotkeys_(hotkeys) {
     const bool adding = mode == Mode::Add;
@@ -32,7 +79,7 @@ PhraseEditorWindow::PhraseEditorWindow(Mode mode, MainWindow *mainWindow, Hotkey
     setWindowTitle(adding ? "QuickSay-添加" : "QuickSay-修改");
     setWindowIcon(QIcon(Paths::icon("logo.svg")));
 
-    textEdit_ = new QPlainTextEdit(this);
+    textEdit_ = new PhraseTextEdit(this);
     auto *helpButton = new QPushButton("如何更高级地输入？", this);
     auto *remarkLabel = new QLabel("备注：", this);
     remarkEdit_ = new QPlainTextEdit(this);
@@ -338,6 +385,7 @@ const char *const kFullTutorial = R"(
       <li>不能写文件夹路径。</li>
       <li>可以加引号。例如<code>&lt;img "C:\图片.png"&gt;</code>。</li>
       <li>如果路径不存在，会原样输入。</li>
+      <li>在资源管理器里复制文件后，直接粘贴到正文框里会自动变成标签（图片变成<code>&lt;img&gt;</code>，其它文件变成<code>&lt;file&gt;</code>）。</li>
     </ol>
 )";
 
