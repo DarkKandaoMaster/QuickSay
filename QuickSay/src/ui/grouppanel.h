@@ -65,7 +65,7 @@ class GroupPanel : public QObject {
     void hideIfIdle();
     // 按 ↑↓ 浏览短语时调：不管鼠标悬没悬停都收起
     void hideForKeyboard();
-    // 让面板跟上“始终显示分组面板”开关
+    // 让面板跟上“始终显示分组面板”“悬停切换分组”两个开关
     void applyAlwaysVisible();
     // 按分组列表重建面板内容（分组增删、改名、排序之后调用）
     void rebuild();
@@ -89,6 +89,7 @@ class GroupPanel : public QObject {
   private:
     void switchByWheel(int delta);
     void pollHover();
+    void switchByHover(const QPoint &cursor);
     void startHoverPolling();
     void showContextMenu(QWidget *anchor, const QPoint &pos, int index, bool insertAfterIndex);
     void onRowsMoved(int start, int row);
@@ -101,6 +102,8 @@ class GroupPanel : public QObject {
     QTimer hideTimer_;
     bool hovering_ = false;
     bool reordering_ = false; // 拖动排序进行中，不许重建列表
+    bool hoverSwitching_ = false; // 悬停切换引起的分组变化，同步选中时不许滚动面板
+    QPoint lastCursor_; // 上一次轮询时的光标位置，悬停切换只在鼠标真动过时才判断
 };
 
 class QWidget;

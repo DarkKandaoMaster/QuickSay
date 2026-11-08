@@ -274,6 +274,8 @@ void SettingsWindow::buildMainWindowPage(QTabWidget *tabs) {
     QGridLayout *groups = makeGroupBox("分组", page);
     groupPanelAlwaysVisibleCheck_ = new QCheckBox("始终显示分组面板");
     addCheckBox(groups, groupPanelAlwaysVisibleCheck_);
+    groupPanelHoverSwitchCheck_ = new QCheckBox("鼠标悬停即选中分组");
+    addCheckBox(groups, groupPanelHoverSwitchCheck_);
     groupPanelDelaySpin_ = spin(0, 5000, 70);
     groupPanelDelayLabel_ = addRow(groups, "鼠标移开或停止翻组多久后收起分组面板（毫秒）", groupPanelDelaySpin_);
     // 面板常显时根本不收起，延时这一行就藏起来
@@ -408,7 +410,7 @@ void SettingsWindow::buildAboutPage(QTabWidget *tabs) {
 void SettingsWindow::connectChangeTracking() {
     connect(hotkeyEdit_, &QKeySequenceEdit::keySequenceChanged, this, &SettingsWindow::updateApplyButton);
     connect(captureHotkeyEdit_, &QKeySequenceEdit::keySequenceChanged, this, &SettingsWindow::updateApplyButton);
-    for (QCheckBox *check : {alwaysOnTopCheck_, searchOnSummonCheck_, stopOnSwitchCheck_, groupPanelAlwaysVisibleCheck_, selectFirstCheck_, badgeTopLeftCheck_, badgePassthroughCheck_, enterPassthroughCheck_, arrowPassthroughCheck_,
+    for (QCheckBox *check : {alwaysOnTopCheck_, searchOnSummonCheck_, stopOnSwitchCheck_, groupPanelAlwaysVisibleCheck_, groupPanelHoverSwitchCheck_, selectFirstCheck_, badgeTopLeftCheck_, badgePassthroughCheck_, enterPassthroughCheck_, arrowPassthroughCheck_,
              badgeCtrlCheck_, enterCtrlCheck_, arrowCtrlCheck_, autoStartCheck_, runAsAdminCheck_, checkUpdatesCheck_}) {
         connect(check, &QCheckBox::toggled, this, &SettingsWindow::updateApplyButton);
     }
@@ -426,7 +428,7 @@ void SettingsWindow::updateGroupPanelDelayVisibility() {
 // 把设置填回所有控件，等于丢弃未应用的修改
 void SettingsWindow::loadValues() {
     const QList<QWidget *> controls = {hotkeyEdit_, captureHotkeyEdit_, alwaysOnTopCheck_, searchOnSummonCheck_, stopOnSwitchCheck_, toolTipDelaySpin_, widthSpin_, heightSpin_, itemHeightSpin_, paddingHorizontalSpin_, paddingVerticalSpin_, scrollStepSpin_, safeAreaSpin_,
-        groupPanelDelaySpin_, groupPanelSafeAreaSpin_, groupPanelAlwaysVisibleCheck_, selectFirstCheck_, badgeTopLeftCheck_, outputDelaySpin_, badgePassthroughCheck_, enterPassthroughCheck_, arrowPassthroughCheck_,
+        groupPanelDelaySpin_, groupPanelSafeAreaSpin_, groupPanelAlwaysVisibleCheck_, groupPanelHoverSwitchCheck_, selectFirstCheck_, badgeTopLeftCheck_, outputDelaySpin_, badgePassthroughCheck_, enterPassthroughCheck_, arrowPassthroughCheck_,
         badgeCtrlCheck_, enterCtrlCheck_, arrowCtrlCheck_, autoStartCheck_, runAsAdminCheck_, checkUpdatesCheck_};
     for (QWidget *control : controls)
         control->blockSignals(true);
@@ -446,6 +448,7 @@ void SettingsWindow::loadValues() {
     groupPanelDelaySpin_->setValue(Settings::groupPanelDelayMs());
     groupPanelSafeAreaSpin_->setValue(Settings::groupPanelSafePixels());
     groupPanelAlwaysVisibleCheck_->setChecked(Settings::groupPanelAlwaysVisible());
+    groupPanelHoverSwitchCheck_->setChecked(Settings::groupPanelHoverSwitch());
     selectFirstCheck_->setChecked(Settings::selectFirstOnGroupSwitch());
     updateGroupPanelDelayVisibility(); // 信号被屏蔽了，显隐要手动摆正
     badgeTopLeftCheck_->setChecked(Settings::badgeTopLeft());
@@ -485,6 +488,7 @@ bool SettingsWindow::hasUnappliedChanges() const {
         groupPanelDelaySpin_->value() != Settings::groupPanelDelayMs() ||
         groupPanelSafeAreaSpin_->value() != Settings::groupPanelSafePixels() ||
         groupPanelAlwaysVisibleCheck_->isChecked() != Settings::groupPanelAlwaysVisible() ||
+        groupPanelHoverSwitchCheck_->isChecked() != Settings::groupPanelHoverSwitch() ||
         selectFirstCheck_->isChecked() != Settings::selectFirstOnGroupSwitch() ||
         badgeTopLeftCheck_->isChecked() != Settings::badgeTopLeft() ||
         outputDelaySpin_->value() != Settings::outputDelayMs() ||
@@ -561,6 +565,7 @@ bool SettingsWindow::apply() {
     Settings::setGroupPanelDelayMs(groupPanelDelaySpin_->value());
     Settings::setGroupPanelSafePixels(groupPanelSafeAreaSpin_->value());
     Settings::setGroupPanelAlwaysVisible(groupPanelAlwaysVisibleCheck_->isChecked());
+    Settings::setGroupPanelHoverSwitch(groupPanelHoverSwitchCheck_->isChecked());
     Settings::setSelectFirstOnGroupSwitch(selectFirstCheck_->isChecked());
     Settings::setBadgeTopLeft(badgeTopLeftCheck_->isChecked());
     Settings::setOutputDelayMs(outputDelaySpin_->value());
@@ -576,7 +581,7 @@ bool SettingsWindow::apply() {
     mainWindow_->applyScrollStep();
     if (paddingChanged) mainWindow_->reapplyPhraseLayout(); // 内边距变了行高也变，要连多列一起重排
     if (sizeChanged) mainWindow_->applySize();
-    mainWindow_->groupPanel()->applyAlwaysVisible(); // 常显开关可能刚改过；面板高度按主窗口高度算，也要重摆
+    mainWindow_->groupPanel()->applyAlwaysVisible(); // 常显、悬停切换开关可能刚改过；面板高度按主窗口高度算，也要重摆
     if (alwaysOnTopChanged) mainWindow_->applyAlwaysOnTop();
 
     // 自启这两项最后应用：可能弹 UAC、可能失败，失败要恢复原样

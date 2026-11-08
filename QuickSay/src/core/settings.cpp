@@ -88,6 +88,7 @@ QJsonObject defaults() {
     c[GroupPanelDelay] = 1500;
     c[SelectFirstOnGroupSwitch] = true;
     c[GroupPanelAlwaysVisible] = false;
+    c[GroupPanelHoverSwitch] = false;
     c[ScrollSafePixels] = 60;
     c[GroupPanelSafePixels] = 50; // 比一个分组略多一点
     c[BadgeTopLeft] = false;
@@ -166,6 +167,7 @@ void Settings::upgrade(QJsonObject &c) {
     fill(GroupPanelDelay, 1500);
     fill(SelectFirstOnGroupSwitch, true);
     fill(GroupPanelAlwaysVisible, false);
+    fill(GroupPanelHoverSwitch, false);
     // 2.0.2 及以前安全区按行数算，短语项高度一变就跟着变，现在改成固定像素。老默认的 1 行换成新默认，改过的按默认项高折算
     if (!c.contains(ScrollSafePixels) && c.value(kLegacyScrollSafeRows).isDouble() && c[kLegacyScrollSafeRows].toInt() != 1)
         c[ScrollSafePixels] = c[kLegacyScrollSafeRows].toInt() * c[DefaultItemHeight].toInt(40);
@@ -311,6 +313,12 @@ bool Settings::groupPanelAlwaysVisible() {
 }
 void Settings::setGroupPanelAlwaysVisible(bool value) {
     setValue(SettingsKey::GroupPanelAlwaysVisible, value);
+}
+bool Settings::groupPanelHoverSwitch() {
+    return boolValue(SettingsKey::GroupPanelHoverSwitch, false);
+}
+void Settings::setGroupPanelHoverSwitch(bool value) {
+    setValue(SettingsKey::GroupPanelHoverSwitch, value);
 }
 int Settings::scrollSafePixels() {
     return intValue(SettingsKey::ScrollSafePixels, 60);

@@ -67,6 +67,7 @@ class SettingsWindow : public QWidget {
     QSpinBox *paddingVerticalSpin_ = nullptr;
     QCheckBox *badgeTopLeftCheck_ = nullptr;
     QCheckBox *groupPanelAlwaysVisibleCheck_ = nullptr;
+    QCheckBox *groupPanelHoverSwitchCheck_ = nullptr;
     QWidget *groupPanelDelayLabel_ = nullptr;
     QSpinBox *groupPanelDelaySpin_ = nullptr;
     QSpinBox *groupPanelSafeAreaSpin_ = nullptr;

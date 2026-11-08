@@ -42,7 +42,7 @@ bool validateSettings(const QJsonObject &settings, QString &error) {
         return qIsFinite(number) && number == qFloor(number) && number >= minimum && number <= maximum;
     };
 
-    const char *boolKeys[] = {AlwaysOnTop, BadgeTopLeft, BadgeKeyPassthrough, EnterKeyPassthrough, ArrowKeyPassthrough, BadgeKeyCtrl, EnterKeyCtrl, ArrowKeyCtrl, AutoStart, RunAsAdmin, Pinned, GroupPanelAlwaysVisible, SelectFirstOnGroupSwitch, SearchOnSummon, StopOutputOnSwitch};
+    const char *boolKeys[] = {AlwaysOnTop, BadgeTopLeft, BadgeKeyPassthrough, EnterKeyPassthrough, ArrowKeyPassthrough, BadgeKeyCtrl, EnterKeyCtrl, ArrowKeyCtrl, AutoStart, RunAsAdmin, Pinned, GroupPanelAlwaysVisible, GroupPanelHoverSwitch, SelectFirstOnGroupSwitch, SearchOnSummon, StopOutputOnSwitch};
     for (const char *key : boolKeys) {
         if (!settings.value(key).isBool()) {
             error = QString("设置字段 %1 无效").arg(key);

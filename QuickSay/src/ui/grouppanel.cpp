@@ -17,6 +17,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSpinBox>
 #include <QVariantAnimation>
 #include <QWheelEvent>
@@ -31,6 +32,7 @@ const int kPanelItemWidth = 150; // 面板里每个分组多宽，面板宽度�
 const int kPanelItemHeight = 40; // 面板里每个分组多高（含上下各 2px 外边距）
 const int kPanelItemTextMargin = 12; // 估算分组名会不会被截断时，给外边距和边框预留的宽度，宁可多报也别漏报
 const int kHoverPollIntervalMs = 120;
+const int kHoverSwitchPollIntervalMs = 45; // 悬停切换要跟手，轮询得更勤
 
 // 鼠标键直接问系统：QApplication::mouseButtons() 是 Qt 自己记的，松开时消息没到 Qt 就会一直以为左键按着，
 // 面板就再也收不回去（实测抓到过：Qt 说左键按着、GetAsyncKeyState 说没按）
@@ -129,6 +131,11 @@ bool GroupPanelWindow::nativeEvent(const QByteArray &eventType, void *message, q
 }
 
 void GroupPanelWindow::wheelEvent(QWheelEvent *event) {
+    // 悬停就能切分组时，滚轮留给面板自己滚动，才能把视口外的分组滚出来
+    if (Settings::groupPanelHoverSwitch()) {
+        QListWidget::wheelEvent(event);
+        return;
+    }
     emit wheelScrolled(event->angleDelta().y()); // 面板上滚轮也是切分组，不是滚列表
     event->accept();
 }
@@ -140,7 +147,6 @@ GroupPanel::GroupPanel(MainWindow *mainWindow, GroupModel &groups, GroupButton *
 
     // 用轮询光标坐标而不是 Enter/Leave：按钮和面板是两个顶层窗口，面板里还套着视口，
     // 鼠标在它们之间移动时 Enter/Leave 对不齐。直接比两个矩形最省事也最准。
-    hoverPoll_.setInterval(kHoverPollIntervalMs);
     connect(&hoverPoll_, &QTimer::timeout, this, &GroupPanel::pollHover);
 
     connect(button_, &GroupButton::hovered, this, &GroupPanel::show);
@@ -237,6 +243,15 @@ int GroupPanel::buttonMaxWidth() {
 void GroupPanel::syncSelection() {
     const int row = groups_.currentIndex();
     if (row < 0 || row >= window_->count()) return;
+    if (hoverSwitching_) {
+        // 一滚动，面板内容就在静止的鼠标底下挪动，下一次微动又会切到别的分组。
+        // setCurrentRow 自己也会把半露出来的项滚进视口，同样要撤回去
+        QScrollBar *scrollBar = window_->verticalScrollBar();
+        const int oldValue = scrollBar->value();
+        window_->setCurrentRow(row);
+        if (scrollBar->value() != oldValue) scrollBar->setValue(oldValue);
+        return;
+    }
     const int direction = row >= window_->currentRow() ? 1 : -1; // 往后翻当成↓；刚重建过 currentRow 是 -1，也按↓
     selectWithSafeArea(window_, window_->item(row), direction, Settings::groupPanelSafePixels());
 }
@@ -265,15 +280,36 @@ void GroupPanel::rebuild() {
 
 void GroupPanel::pollHover() {
     const QPoint cursor = QCursor::pos();
+    const bool moved = cursor != lastCursor_;
+    lastCursor_ = cursor;
     const bool onButton = button_->isVisible() && QRect(button_->mapToGlobal(QPoint(0, 0)), button_->size()).contains(cursor);
     const bool onPanel = window_->isVisible() && window_->frameGeometry().contains(cursor);
+    // 鼠标没动就不切：方向键翻组时面板会弹在静止的鼠标脚下，滚轮滚面板时内容也会从鼠标底下滑过，这些都不是用户在挑分组
+    if (moved && onPanel && Settings::groupPanelHoverSwitch()) switchByHover(cursor);
     hovering_ = onButton || onPanel;
+    if (Settings::groupPanelAlwaysVisible()) return; // 常显时轮询只为悬停切换，面板不收
     if (hovering_) hideTimer_.stop();
     else if (!hideTimer_.isActive()) hideTimer_.start(Settings::groupPanelDelayMs());
 }
 
+void GroupPanel::switchByHover(const QPoint &cursor) {
+    // 拖分组排序、拖滚动条、右键菜单开着时鼠标划过别的分组不算挑分组（判断同 hideForKeyboard）
+    if (QApplication::activePopupWidget() || mouseButtonDown()) return;
+    const QPoint pos = window_->viewport()->mapFromGlobal(cursor);
+    if (!window_->viewport()->rect().contains(pos)) return; // 滚动条上
+    QListWidgetItem *item = window_->itemAt(pos);
+    if (!item) return;
+    const int row = window_->row(item);
+    if (row < 0 || row >= groups_.count() || row == groups_.currentIndex()) return;
+    hoverSwitching_ = true;
+    groups_.setCurrentIndex(row);
+    hoverSwitching_ = false;
+}
+
 void GroupPanel::startHoverPolling() {
     hideTimer_.stop();
+    hoverPoll_.setInterval(Settings::groupPanelHoverSwitch() ? kHoverSwitchPollIntervalMs : kHoverPollIntervalMs);
+    lastCursor_ = QCursor::pos(); // 以当前位置为起点，之后鼠标真动了才算
     // 当场量一次，不能先假定鼠标在面板上：用方向键翻组时每翻一次都会走到这里，
     // 紧接着按 ↑↓ 清掉翻组惯性时 hovering_ 还是假定的 true，面板就收不回去，还得再等一整个延时
     pollHover();
@@ -313,7 +349,8 @@ void GroupPanel::show() {
 
     syncSelection(); // 面板藏着时量不到视口高度，显示出来后再滚一次
     button_->rotateArrowTo(onRight ? -90 : 90); // 箭头指向面板实际所在的那一边
-    if (!Settings::groupPanelAlwaysVisible()) startHoverPolling();
+    if (!Settings::groupPanelAlwaysVisible() || Settings::groupPanelHoverSwitch()) startHoverPolling();
+    else hoverPoll_.stop();
 }
 
 void GroupPanel::hide() {
@@ -344,6 +381,7 @@ void GroupPanel::hideForKeyboard() {
 
 void GroupPanel::applyAlwaysVisible() {
     if (!Settings::groupPanelAlwaysVisible()) {
+        if (window_->isVisible()) startHoverPolling(); // 常显时可能没在轮询，悬停切换开关也可能改了轮询间隔
         hideIfIdle();
         return;
     }

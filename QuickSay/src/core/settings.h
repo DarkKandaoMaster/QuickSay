@@ -19,6 +19,7 @@ inline constexpr char ScrollStep[] = "scroll_step";
 inline constexpr char GroupPanelDelay[] = "group_panel_delay";
 inline constexpr char SelectFirstOnGroupSwitch[] = "select_first_on_group_switch";
 inline constexpr char GroupPanelAlwaysVisible[] = "group_panel_always_visible";
+inline constexpr char GroupPanelHoverSwitch[] = "group_panel_hover_switch";
 inline constexpr char ScrollSafePixels[] = "scroll_safe_area";
 inline constexpr char GroupPanelSafePixels[] = "group_panel_safe_area";
 inline constexpr char BadgeTopLeft[] = "badge_top_left";
@@ -99,6 +100,8 @@ class Settings {
     static void setSelectFirstOnGroupSwitch(bool value);
     static bool groupPanelAlwaysVisible();
     static void setGroupPanelAlwaysVisible(bool value);
+    static bool groupPanelHoverSwitch(); // 鼠标悬停在分组面板里的分组上时直接切换，不用点击
+    static void setGroupPanelHoverSwitch(bool value);
     static int scrollSafePixels();
     static void setScrollSafePixels(int value);
     static int groupPanelSafePixels(); // 翻组时分组面板上下各留出的距离，和短语列表的分开设
