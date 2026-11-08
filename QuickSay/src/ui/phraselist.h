@@ -8,6 +8,8 @@
 
 #include <functional>
 
+class QMimeData;
+
 // 主窗口的短语列表。条目本身就是短语数据（见 phraseitem.h），这里负责显示：
 // 按分组和搜索词过滤并编角标、按分组设置排成一列或多列、画角标、悬停提示。
 class PhraseList : public QListWidget {
@@ -30,12 +32,28 @@ class PhraseList : public QListWidget {
     QListWidgetItem *visibleItemAt(int number) const;
     void selectFirstVisible();
 
+  protected:
+    void startDrag(Qt::DropActions supportedActions) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+
   private:
     friend class PhraseListResizeFilter;
     void updateColumns(int columns);
+    void scrollWhileDragging();
 
     int cellWidth_ = 0;
     int columns_ = 1;
+
+    // 拖动排序时贴着上下边缘自动滚动（Qt 自带的那套在这里基本不滚，见 startDrag 的注释）
+    QTimer dragScrollTimer_;
+    // 最近一次真实 DragMove 的参数，滚动后拿它补发一次 DragMove 刷新放置指示线；拖出列表或放下后作废
+    bool dragOver_ = false;
+    const QMimeData *dragMime_ = nullptr;
+    Qt::DropActions dragActions_;
+    Qt::MouseButtons dragButtons_;
+    Qt::KeyboardModifiers dragModifiers_;
 };
 
 // 选中 item，只在它越过上下安全区（各 safePixels 像素）时才滚动列表，不每次都强制居中。

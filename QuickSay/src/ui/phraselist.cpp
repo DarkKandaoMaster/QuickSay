@@ -9,6 +9,9 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QCursor>
+#include <QDragLeaveEvent>
+#include <QDragMoveEvent>
+#include <QDropEvent>
 #include <QEvent>
 #include <QImageReader>
 #include <QListWidget>
@@ -22,6 +25,15 @@
 #include <limits>
 
 namespace {
+
+// 拖动时离视口上/下边缘多少像素以内开始自动滚动；视口太矮时缩到高度的 1/3，免得中间没地方放
+constexpr int kDragScrollEdge = 32;
+constexpr int kDragScrollIntervalMs = 20;
+// 每次滚动的像素数随“探进边缘多深”从最小线性加到最大，从边缘区外沿算起探进 kDragScrollRampDepth 像素封顶（即拖出视口外 32px）。
+// 刚进边缘区时慢，方便在边缘附近细调位置；想一口气拖到头就往外多拖一点
+constexpr int kDragScrollMinStep = 2;
+constexpr int kDragScrollMaxStep = 24;
+constexpr int kDragScrollRampDepth = 64;
 
 class BadgeDelegate : public QStyledItemDelegate {
   public:
@@ -189,6 +201,78 @@ PhraseList::PhraseList(QWidget *parent) : QListWidget(parent) {
     setDropIndicatorShown(true);
     setDefaultDropAction(Qt::MoveAction);
     setDragDropMode(QAbstractItemView::InternalMove);
+
+    dragScrollTimer_.setInterval(kDragScrollIntervalMs);
+    connect(&dragScrollTimer_, &QTimer::timeout, this, &PhraseList::scrollWhileDragging);
+}
+
+// Qt 自带的拖放自动滚动（QAbstractItemView::doAutoScroll）在这里几乎不滚，所以自己管：
+// - 多列（LeftToRight）走 QListModeViewBase::dragMoveEvent，它从不更新 draggedPosition，doAutoScroll 拿的还是按下时的位置，
+//   第一跳就判定“不在边缘”停掉；
+// - 单列每收到一次 DragMove 都重新 startAutoScroll()：50ms 定时器重新计时、步长清回 1px，手一直在动就一直不触发；
+//   边缘只有 16px，再往外拖一点就 dragLeave 停掉。
+// QDrag::exec 在基类 startDrag 里阻塞到放下为止（期间 OLE 的消息循环照常派发定时器），所以定时器的生命周期正好包住整次拖动。
+// 位置用 QCursor::pos() 而不是 DragMove 的坐标：鼠标不动时 Qt 会把 OLE 反复发来的 DragOver 压掉（qwindowsdrag.cpp），拖出列表上下方以后更是收不到
+void PhraseList::startDrag(Qt::DropActions supportedActions) {
+    dragScrollTimer_.start();
+    QListWidget::startDrag(supportedActions);
+    dragScrollTimer_.stop();
+    dragOver_ = false;
+    dragMime_ = nullptr;
+}
+
+void PhraseList::dragMoveEvent(QDragMoveEvent *event) {
+    QListWidget::dragMoveEvent(event);
+    stopAutoScroll(); // 基类在边缘 16px 内会启动自带的自动滚动，和这边的叠在一起会忽快忽慢
+    dragOver_ = true;
+    dragMime_ = event->mimeData();
+    dragActions_ = event->possibleActions();
+    dragButtons_ = event->buttons();
+    dragModifiers_ = event->modifiers();
+}
+
+void PhraseList::dragLeaveEvent(QDragLeaveEvent *event) {
+    dragOver_ = false; // 拖出列表上下方时定时器照样滚，只是不再补发 DragMove（基类已退出 DraggingState，不画指示线）
+    dragMime_ = nullptr;
+    QListWidget::dragLeaveEvent(event);
+}
+
+void PhraseList::dropEvent(QDropEvent *event) {
+    dragScrollTimer_.stop(); // 放下后列表会改行、重新过滤，别在这期间再滚
+    dragOver_ = false;
+    dragMime_ = nullptr;
+    QListWidget::dropEvent(event);
+}
+
+void PhraseList::scrollWhileDragging() {
+    const QPoint pos = viewport()->mapFromGlobal(QCursor::pos());
+    const int height = viewport()->height();
+    if (height <= 0 || pos.x() < 0 || pos.x() >= viewport()->width()) return;
+
+    const int edge = qMin(kDragScrollEdge, height / 3);
+    int depth = 0;
+    int direction = 0;
+    if (pos.y() < edge) {
+        depth = edge - pos.y();
+        direction = -1;
+    } else if (pos.y() >= height - edge) {
+        depth = pos.y() - (height - edge) + 1;
+        direction = 1;
+    }
+    if (direction == 0) return;
+
+    QScrollBar *scrollBar = verticalScrollBar();
+    const int step = kDragScrollMinStep + (kDragScrollMaxStep - kDragScrollMinStep) * qMin(depth, kDragScrollRampDepth) / kDragScrollRampDepth;
+    const int oldValue = scrollBar->value();
+    scrollBar->setValue(oldValue + direction * step); // ScrollPerPixel 下滚动值就是像素
+    if (scrollBar->value() == oldValue) return;
+
+    // 内容滚走了，鼠标却没动就收不到新的 DragMove，放置指示线会停在旧位置。用记下的参数补发一次 DragMove 让基类重算。
+    // 放下的位置基类会按 drop 事件的坐标重新算（dropOn），这里只关系到画面
+    if (dragOver_ && dragMime_ && viewport()->rect().contains(pos)) {
+        QDragMoveEvent move(pos, dragActions_, dragMime_, dragButtons_, dragModifiers_);
+        dragMoveEvent(&move);
+    }
 }
 
 void PhraseList::applyFilter(const QString &group, const QString &keyword) {
