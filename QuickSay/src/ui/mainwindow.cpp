@@ -564,7 +564,8 @@ bool isKeyDown(int vk) {
 }
 
 // 返回 true 表示按键已处理、要吞掉
-bool handleKey(DWORD vk) {
+bool handleKey(const KBDLLHOOKSTRUCT *info) {
+    const DWORD vk = info->vkCode;
     MainWindow *window = MainWindow::instance();
     if (!window || window->isSearchMode() || !window->isVisible() || window->hasBlockingWindow()) return false;
 
@@ -577,9 +578,9 @@ bool handleKey(DWORD vk) {
     const bool pinned = Settings::pinned();
 
     // 用户自己设的全局快捷键优先：比如呼出快捷键设成 Ctrl+`，不放行的话窗口显示时会被下面当成反引号切换钉住吞掉，
-    // 窗口就关不掉了（RegisterHotKey 排在低级钩子后面，钩子吞掉的键它收不到）。
-    // 走 HotkeyHook 的方向键、回车快捷键不在此列，它们本来就设计成主窗口显示时让给键盘浏览
-    if (window->hotkeys().isSystemHotkey(vk, ctrl, shift, alt, win)) return false;
+    // 窗口就关不掉了（RegisterHotKey 和快捷键钩子都排在这个钩子后面，这里吞掉的键它们收不到）。
+    // 方向键、回车这一族的快捷键不在此列，它们本来就设计成主窗口显示时让给键盘浏览（增强模式下等第二段时除外）
+    if (window->hotkeys().yieldsToHotkey(vk, info->flags & LLKHF_EXTENDED, info->time)) return false;
 
     const bool isArrow = vk == VK_LEFT || vk == VK_RIGHT || vk == VK_UP || vk == VK_DOWN;
     if (isArrow && pinned && Settings::arrowKeyPassthroughWhenPinned() && !(ctrlOnly && Settings::arrowKeyCtrlWhenPinned())) return false;
@@ -646,7 +647,10 @@ bool handleKey(DWORD vk) {
 LRESULT CALLBACK hookProc(int code, WPARAM wParam, LPARAM lParam) {
     if (code == HC_ACTION && (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN)) {
         const auto *info = reinterpret_cast<KBDLLHOOKSTRUCT *>(lParam);
-        if (!KeyInjector::isOwnInjection(info->flags, info->dwExtraInfo) && handleKey(info->vkCode)) return 1;
+        if (!KeyInjector::isOwnInjection(info->flags, info->dwExtraInfo) && handleKey(info)) {
+            HotkeyHook::noteSwallowedKeyDown(info->vkCode, info->flags & LLKHF_EXTENDED, info->time); // 快捷键钩子看不到这次按下
+            return 1;
+        }
     }
     return CallNextHookEx(g_hook, code, wParam, lParam);
 }

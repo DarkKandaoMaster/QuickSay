@@ -40,6 +40,7 @@ inline constexpr char ToolTipDelay[] = "tooltip_delay";
 inline constexpr char CaptureHotkey[] = "capture_hotkey";
 inline constexpr char SearchOnSummon[] = "search_on_summon";
 inline constexpr char StopOutputOnSwitch[] = "stop_output_on_window_switch";
+inline constexpr char EnhancedHotkey[] = "enhanced_hotkey";
 // 最后写这份文件的 QuickSay 版本号，以后改格式时按它判断是哪一版的数据（core/version.h 的 compareVersions）
 inline constexpr char Version[] = "version";
 } // namespace SettingsKey
@@ -140,6 +141,8 @@ class Settings {
     static void setStopOutputOnWindowSwitch(bool value);
     static int toolTipDelayMs(); // 鼠标停在短语项、分组上多久后显示悬停提示
     static void setToolTipDelayMs(int value);
+    static bool enhancedHotkey(); // 增强快捷键：全部快捷键走低级钩子、松开时触发，支持点按修饰键和两段组合
+    static void setEnhancedHotkey(bool value);
 
     // main() 开头还没有 QApplication 时，直接从 settings.json 里读“以管理员权限启动”。老文件此前已由 DataFile::migrateLegacyFiles() 搬好
     static bool readRunAsAdminFromFile();

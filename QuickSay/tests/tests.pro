@@ -13,11 +13,13 @@ MOC_DIR = build/moc
 SOURCES += \
     tst_core.cpp \
     tst_ui.cpp \
+    tst_hotkey.cpp \
     ../src/core/backup.cpp \
     ../src/core/files.cpp \
     ../src/core/groupmodel.cpp \
     ../src/core/phrase.cpp \
     ../src/core/settings.cpp \
+    ../src/hotkey/hotkeyspec.cpp \
     ../src/output/outputparser.cpp \
     ../src/ui/phraselist.cpp
 

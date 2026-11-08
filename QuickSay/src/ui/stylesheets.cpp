@@ -136,16 +136,11 @@ QSpinBox::up-button,QSpinBox::down-button{
     background: none;
 }
 
-QKeySequenceEdit QLineEdit{
-    background-color: #ffffff;
-    border: 2px solid #e5e5e5;
-    border-radius: 4px;
+HotkeyEdit{
     padding: 8px 12px;
-    color: #323130;
 }
-QKeySequenceEdit QLineEdit:focus{
+HotkeyEdit:focus{
     border-color: #0078d4;
-    outline: none;
 }
 
 QMenu {

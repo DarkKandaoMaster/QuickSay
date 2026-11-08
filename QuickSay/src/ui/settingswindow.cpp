@@ -5,11 +5,13 @@
 #include "core/backup.h"
 #include "core/files.h"
 #include "core/groupmodel.h"
+#include "core/phrase.h"
 #include "core/settings.h"
 #include "core/version.h"
 #include "hotkey/globalhotkey.h"
 #include "hotkey/hotkeyinput.h"
 #include "platform/startup.h"
+#include "ui/batchedit.h"
 #include "ui/grouppanel.h"
 #include "ui/mainwindow.h"
 #include "ui/phraselist.h"
@@ -26,7 +28,6 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
-#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -328,26 +329,43 @@ void SettingsWindow::buildGeneralPage(QTabWidget *tabs) {
     makePage(tabs, "setting.ico", "常规设置", page);
 
     QGridLayout *hotkey = makeGroupBox("快捷键", page);
-    hotkeyEdit_ = new QKeySequenceEdit(QKeySequence(Settings::hotkey()));
+    hotkeyEdit_ = new HotkeyEdit(hotkeys_, hotkeys_.showHotkey());
     hotkeyEdit_->setFixedSize(170, 24);
     addRow(hotkey, "全局快捷键（呼出主窗口）", hotkeyEdit_);
-    // 编辑期间临时注销所有快捷键；焦点离开时不合规就恢复原值。合规的新快捷键要等“应用”才注册
-    auto *filter = new HotkeyEditFilter(hotkeyEdit_, hotkeys_, hotkeys_.showHotkey(), this);
-    filter->setFocusOutHandler([this]() {
-        const QKeySequence sequence = hotkeyEdit_->keySequence();
-        if (sequence.isEmpty() || !validateHotkey(sequence, hotkeys_, hotkeyEdit_)) hotkeyEdit_->setKeySequence(QKeySequence(Settings::hotkey()));
+    // 编辑期间临时注销所有快捷键；焦点离开时不合规就恢复原值。合规的新快捷键要等“应用”才注册。
+    // 只校验这次真录过的：没改过的、勾选框切模式换上去的写法都不校验（增强快捷键关着时只有增强模式才认的照样留着，应用时提示已失效）。
+    // 只有用户主动录入时才要求呼出快捷键关着增强快捷键也能用（mustWorkNow）
+    hotkeyEdit_->setFocusOutHandler([this]() {
+        const QString value = hotkeyEdit_->hotkey();
+        if (!hotkeyEdit_->recordedSinceFocus() || value == Settings::hotkey()) return;
+        if (value.isEmpty() || !validateHotkey(value, enhancedHotkeyCheck_->isChecked(), true, hotkeys_, hotkeyEdit_, nullptr, otherHotkeyUses(true, captureHotkeyEdit_->hotkey(), currentPhraseHotkeys())))
+            hotkeyEdit_->setHotkey(Settings::hotkey());
     });
-    hotkeyEdit_->installEventFilter(filter);
 
-    captureHotkeyEdit_ = new QKeySequenceEdit(QKeySequence(Settings::captureHotkey()));
+    captureHotkeyEdit_ = new HotkeyEdit(hotkeys_, hotkeys_.captureHotkey());
     captureHotkeyEdit_->setFixedSize(170, 24);
     captureHotkeyEdit_->setClearButtonEnabled(true); // 清空就是不启用
     addRow(hotkey, "把选中的文字存为新短语", captureHotkeyEdit_);
-    auto *captureFilter = new HotkeyEditFilter(captureHotkeyEdit_, hotkeys_, hotkeys_.captureHotkey(), this);
-    captureFilter->setFocusOutHandler([this]() {
-        if (!validateCaptureHotkey(captureHotkeyEdit_->keySequence())) captureHotkeyEdit_->setKeySequence(QKeySequence(Settings::captureHotkey()));
+    captureHotkeyEdit_->setFocusOutHandler([this]() {
+        const QString value = captureHotkeyEdit_->hotkey();
+        if (value != Settings::captureHotkey() && !validateCaptureHotkey(value, hotkeyEdit_->hotkey(), currentPhraseHotkeys())) captureHotkeyEdit_->setHotkey(Settings::captureHotkey());
     });
-    captureHotkeyEdit_->installEventFilter(captureFilter);
+
+    // 勾选状态立即决定两个输入框怎么录、按哪种模式校验；切换全局模式要等“应用”
+    enhancedHotkeyCheck_ = new QCheckBox("增强快捷键");
+    addCheckBox(hotkey, enhancedHotkeyCheck_);
+    addHint(hotkey, "快捷键改为松开时触发；支持修饰键作为快捷键（如点按 Ctrl）；支持两段组合作为快捷键（如 Ctrl+K, Ctrl+D）");
+    enhancedOnlyHint_ = addHint(hotkey, QString());
+    // 勾选一变，两个输入框的值立刻换成目标模式的写法（和应用时同一套转换，来回勾是幂等的），
+    // 已失效后缀和灰字都按换完的全集算，看到的就是应用后的样子。短语这里只算不改，应用时才落盘
+    connect(enhancedHotkeyCheck_, &QCheckBox::toggled, this, [this](bool on) {
+        hotkeyEdit_->setEnhancedMode(on);
+        captureHotkeyEdit_->setEnhancedMode(on);
+        const QStringList converted = convertHotkeysForMode(QStringList{hotkeyEdit_->hotkey(), captureHotkeyEdit_->hotkey()} + currentPhraseHotkeys(), on);
+        hotkeyEdit_->setHotkey(converted[0]);
+        captureHotkeyEdit_->setHotkey(converted[1]);
+        updateEnhancedOnlyHint();
+    });
 
     // 两个开关互相独立：只开管理员的话开机不自启、手动启动时自己提权；都开的话开机由计划任务直接以管理员权限启动
     QGridLayout *startup = makeGroupBox("启动", page);
@@ -408,10 +426,14 @@ void SettingsWindow::buildAboutPage(QTabWidget *tabs) {
 }
 
 void SettingsWindow::connectChangeTracking() {
-    connect(hotkeyEdit_, &QKeySequenceEdit::keySequenceChanged, this, &SettingsWindow::updateApplyButton);
-    connect(captureHotkeyEdit_, &QKeySequenceEdit::keySequenceChanged, this, &SettingsWindow::updateApplyButton);
+    for (HotkeyEdit *edit : {hotkeyEdit_, captureHotkeyEdit_}) {
+        connect(edit, &HotkeyEdit::hotkeyChanged, this, [this]() {
+            updateApplyButton();
+            updateEnhancedOnlyHint();
+        });
+    }
     for (QCheckBox *check : {alwaysOnTopCheck_, searchOnSummonCheck_, stopOnSwitchCheck_, groupPanelAlwaysVisibleCheck_, groupPanelHoverSwitchCheck_, selectFirstCheck_, badgeTopLeftCheck_, badgePassthroughCheck_, enterPassthroughCheck_, arrowPassthroughCheck_,
-             badgeCtrlCheck_, enterCtrlCheck_, arrowCtrlCheck_, autoStartCheck_, runAsAdminCheck_, checkUpdatesCheck_}) {
+             badgeCtrlCheck_, enterCtrlCheck_, arrowCtrlCheck_, autoStartCheck_, runAsAdminCheck_, checkUpdatesCheck_, enhancedHotkeyCheck_}) {
         connect(check, &QCheckBox::toggled, this, &SettingsWindow::updateApplyButton);
     }
     for (QSpinBox *spin : {widthSpin_, heightSpin_, itemHeightSpin_, paddingHorizontalSpin_, paddingVerticalSpin_, scrollStepSpin_, safeAreaSpin_, groupPanelSafeAreaSpin_, groupPanelDelaySpin_, outputDelaySpin_, toolTipDelaySpin_}) {
@@ -429,11 +451,16 @@ void SettingsWindow::updateGroupPanelDelayVisibility() {
 void SettingsWindow::loadValues() {
     const QList<QWidget *> controls = {hotkeyEdit_, captureHotkeyEdit_, alwaysOnTopCheck_, searchOnSummonCheck_, stopOnSwitchCheck_, toolTipDelaySpin_, widthSpin_, heightSpin_, itemHeightSpin_, paddingHorizontalSpin_, paddingVerticalSpin_, scrollStepSpin_, safeAreaSpin_,
         groupPanelDelaySpin_, groupPanelSafeAreaSpin_, groupPanelAlwaysVisibleCheck_, groupPanelHoverSwitchCheck_, selectFirstCheck_, badgeTopLeftCheck_, outputDelaySpin_, badgePassthroughCheck_, enterPassthroughCheck_, arrowPassthroughCheck_,
-        badgeCtrlCheck_, enterCtrlCheck_, arrowCtrlCheck_, autoStartCheck_, runAsAdminCheck_, checkUpdatesCheck_};
+        badgeCtrlCheck_, enterCtrlCheck_, arrowCtrlCheck_, autoStartCheck_, runAsAdminCheck_, checkUpdatesCheck_, enhancedHotkeyCheck_};
     for (QWidget *control : controls)
         control->blockSignals(true);
-    hotkeyEdit_->setKeySequence(QKeySequence(Settings::hotkey()));
-    captureHotkeyEdit_->setKeySequence(QKeySequence(Settings::captureHotkey()));
+    hotkeyEdit_->setHotkey(Settings::hotkey());
+    captureHotkeyEdit_->setHotkey(Settings::captureHotkey());
+    enhancedHotkeyCheck_->setChecked(Settings::enhancedHotkey());
+    // 信号被屏蔽了，录入模式和灰字提示要手动摆正
+    hotkeyEdit_->setEnhancedMode(Settings::enhancedHotkey());
+    captureHotkeyEdit_->setEnhancedMode(Settings::enhancedHotkey());
+    updateEnhancedOnlyHint();
     alwaysOnTopCheck_->setChecked(Settings::alwaysOnTop());
     toolTipDelaySpin_->setValue(Settings::toolTipDelayMs());
     searchOnSummonCheck_->setChecked(Settings::searchOnSummon());
@@ -472,8 +499,9 @@ void SettingsWindow::loadValues() {
 }
 
 bool SettingsWindow::hasUnappliedChanges() const {
-    return hotkeyEdit_->keySequence().toString() != Settings::hotkey() ||
-        captureHotkeyEdit_->keySequence().toString() != Settings::captureHotkey() ||
+    return hotkeyEdit_->hotkey() != Settings::hotkey() ||
+        captureHotkeyEdit_->hotkey() != Settings::captureHotkey() ||
+        enhancedHotkeyCheck_->isChecked() != Settings::enhancedHotkey() ||
         alwaysOnTopCheck_->isChecked() != Settings::alwaysOnTop() ||
         toolTipDelaySpin_->value() != Settings::toolTipDelayMs() ||
         searchOnSummonCheck_->isChecked() != Settings::searchOnSummon() ||
@@ -509,39 +537,93 @@ void SettingsWindow::updateApplyButton() {
 
 // “应用”和“确定”都走这里：先校验，再把界面上的值落到设置和正在运行的程序上。返回 false 表示没应用成功
 bool SettingsWindow::apply() {
-    // 焦点离开输入框时旧快捷键已恢复注册，这里才是新快捷键真正生效的地方
-    const QKeySequence newHotkey = hotkeyEdit_->keySequence();
-    if (newHotkey.toString() != Settings::hotkey()) {
-        if (newHotkey.isEmpty() || !validateHotkey(newHotkey, hotkeys_, hotkeyEdit_)) {
-            hotkeyEdit_->setKeySequence(QKeySequence(Settings::hotkey()));
-            updateApplyButton();
-            return false;
-        }
-        if (newHotkey == captureHotkeyEdit_->keySequence()) {
-            QMessageBox::warning(hotkeyEdit_, "快捷键不合规", "不能和“把选中的文字存为新短语”的快捷键相同  ");
-            hotkeyEdit_->setKeySequence(QKeySequence(Settings::hotkey()));
-            updateApplyButton();
-            return false;
-        }
-        hotkeys_.showHotkey()->setShortcut(newHotkey, true);
-        Settings::setHotkey(newHotkey.toString());
+    // 焦点离开输入框时旧快捷键已恢复注册，这里才是新快捷键真正生效的地方。两个快捷键都按复选框的勾选状态校验，都过了再动手
+    const bool enhanced = enhancedHotkeyCheck_->isChecked();
+    const bool modeChanging = enhanced != Settings::enhancedHotkey();
+    if (modeChanging && BatchEdit::isActive()) { // 记事本批量编辑期间短语都锁着，不能改它们的快捷键
+        QMessageBox::information(this, "提示", "正在用记事本批量编辑短语，请先关掉记事本再切换增强快捷键  ");
+        return false;
     }
-    const QKeySequence newCaptureHotkey = captureHotkeyEdit_->keySequence();
-    if (newCaptureHotkey.toString() != Settings::captureHotkey()) {
-        if (!validateCaptureHotkey(newCaptureHotkey)) {
-            captureHotkeyEdit_->setKeySequence(QKeySequence(Settings::captureHotkey()));
+    QString newHotkey = hotkeyEdit_->hotkey();
+    QString newCaptureHotkey = captureHotkeyEdit_->hotkey();
+    QStringList phraseHotkeys = currentPhraseHotkeys();
+    if (modeChanging) {
+        // 切换模式时全部快捷键（含输入框里还没应用的）一起换成新模式的写法：开 → 不分左右的改成左侧；关 → 左侧的改成不分左右，
+        // 含右侧修饰键的、换完和已有的同名的保持原样，在普通模式下显示为已失效。先在内存里算好，校验都过了才落到数据上
+        QStringList all = QStringList{newHotkey, newCaptureHotkey} + phraseHotkeys;
+        all = convertHotkeysForMode(all, enhanced);
+        newHotkey = all[0];
+        newCaptureHotkey = all[1];
+        phraseHotkeys = all.mid(2);
+        // 打开之前把换完的全集两两查一遍：关着时休眠的增强快捷键、以前普通模式下允许的重复（短语和呼出快捷键一样），
+        // 一开增强模式就会被同一次按键一起触发。有冲突就什么都不改
+        if (enhanced) {
+            QVector<HotkeyUse> uses = otherHotkeyUses(true, newCaptureHotkey, phraseHotkeys);
+            uses.prepend({newHotkey, "呼出主窗口"});
+            QStringList conflicts = hotkeyConflicts(uses);
+            if (!conflicts.isEmpty()) {
+                const int total = conflicts.size();
+                if (total > 10) conflicts = conflicts.mid(0, 10) << QString("……共 %1 处").arg(total);
+                QMessageBox::warning(this, "无法开启增强快捷键", QString("下面这些快捷键开启增强快捷键后会互相冲突（一个是另一个的第一段，或者会被同一次按键同时触发），请先修改：  \n\n%1  ").arg(conflicts.join("  \n")));
+                enhancedHotkeyCheck_->setChecked(false);
+                updateApplyButton();
+                return false;
+            }
+        }
+    }
+
+    const bool hotkeyChanged = newHotkey != Settings::hotkey();
+    if (hotkeyChanged) {
+        // 这里不要求现在就能用（mustWorkNow）：录入时失焦已经拦过一遍，走到这里还是增强型的只能是切模式换出来的，
+        // 拒绝了回退的存盘值同样是增强型，不如照常保存、提示已失效
+        if (newHotkey.isEmpty() || !validateHotkey(newHotkey, enhanced, false, hotkeys_, hotkeyEdit_, nullptr, otherHotkeyUses(true, newCaptureHotkey, phraseHotkeys))) {
+            hotkeyEdit_->setHotkey(Settings::hotkey());
             updateApplyButton();
             return false;
         }
+        if (newHotkey == newCaptureHotkey) {
+            QMessageBox::warning(hotkeyEdit_, "快捷键不合规", "不能和“把选中的文字存为新短语”的快捷键相同  ");
+            hotkeyEdit_->setHotkey(Settings::hotkey());
+            updateApplyButton();
+            return false;
+        }
+    }
+    const bool captureChanged = newCaptureHotkey != Settings::captureHotkey();
+    if (captureChanged && !validateCaptureHotkey(newCaptureHotkey, newHotkey, phraseHotkeys)) {
+        captureHotkeyEdit_->setHotkey(Settings::captureHotkey());
+        updateApplyButton();
+        return false;
+    }
+
+    // 先切模式（全部快捷键按新模式重新注册），再换呼出、存短语快捷键，后者就直接注册在新模式下
+    if (modeChanging) {
+        hotkeys_.setEnhancedMode(enhanced);
+        Settings::setEnhancedHotkey(enhanced);
+        PhraseList *list = mainWindow_->phraseList();
+        bool phrasesConverted = false;
+        for (int i = 0; i < list->count() && i < phraseHotkeys.size(); ++i) {
+            if (PhraseItem::hotkey(list->item(i)) == phraseHotkeys[i]) continue;
+            PhraseItem::setHotkey(list->item(i), phraseHotkeys[i]);
+            phrasesConverted = true;
+        }
+        if (phrasesConverted) mainWindow_->commitPhraseChanges(); // 落盘（导入备份后冻结落盘时它自己跳过）+ 按新模式重建短语快捷键 + 过滤
+    }
+    if (hotkeyChanged) {
+        hotkeys_.showHotkey()->setShortcut(newHotkey, true);
+        Settings::setHotkey(newHotkey);
+    }
+    if (captureChanged) {
         const bool enabled = !newCaptureHotkey.isEmpty();
-        if (!hotkeys_.captureHotkey()->setShortcut(newCaptureHotkey, enabled) && enabled) {
+        // 普通模式下只有增强模式才认的写法本来就不注册（存着、显示已失效），注册不上不是被别的程序占了
+        const bool registrableNow = enhanced || !HotkeySpec::parse(newCaptureHotkey).requiresEnhancedMode();
+        if (!hotkeys_.captureHotkey()->setShortcut(newCaptureHotkey, enabled) && enabled && registrableNow) {
             QMessageBox::warning(captureHotkeyEdit_, "快捷键不可用", "该快捷键可能已被其他程序占用，请换一个  ");
-            hotkeys_.captureHotkey()->setShortcut(QKeySequence(Settings::captureHotkey()), !Settings::captureHotkey().isEmpty());
-            captureHotkeyEdit_->setKeySequence(QKeySequence(Settings::captureHotkey()));
+            hotkeys_.captureHotkey()->setShortcut(Settings::captureHotkey(), !Settings::captureHotkey().isEmpty());
+            captureHotkeyEdit_->setHotkey(Settings::captureHotkey());
             updateApplyButton();
             return false;
         }
-        Settings::setCaptureHotkey(newCaptureHotkey.toString());
+        Settings::setCaptureHotkey(newCaptureHotkey);
     }
 
     const bool itemHeightChanged = itemHeightSpin_->value() != Settings::defaultItemHeight();
@@ -606,7 +688,13 @@ bool SettingsWindow::apply() {
         Settings::save();
     }
 
+    // 输入框换成转换后的写法（没切模式时就是刚应用的值，不会变）
+    hotkeyEdit_->setHotkey(Settings::hotkey());
+    captureHotkeyEdit_->setHotkey(Settings::captureHotkey());
+    updateEnhancedOnlyHint();
     updateApplyButton();
+    // 只提醒呼出快捷键（叫不出主窗口了），照样保存：数据都留着，重新开启就恢复。其余已失效的只在灰字里报个数
+    if ((modeChanging || hotkeyChanged) && !enhanced && HotkeySpec::parse(Settings::hotkey()).requiresEnhancedMode()) QMessageBox::information(this, "提示", "全局快捷键已失效。  ");
     if (itemHeightChanged) QMessageBox::information(this, "提示", "该设置名称为“默认行高”，因此只影响新建分组时的行高。  \n如果要修改某个分组的行高，请右键修改该分组。  ");
     if (badgeChanged) QMessageBox::information(this, "提示", "鼠标移到主窗口后生效  ");
 
@@ -723,15 +811,43 @@ QSize SettingsWindow::outerSize() {
     return QSize(qRound((rect.right - rect.left) / ratio), qRound((rect.bottom - rect.top) / ratio));
 }
 
-bool SettingsWindow::validateCaptureHotkey(const QKeySequence &sequence) {
-    if (sequence.isEmpty()) return true;
-    if (!validateHotkey(sequence, hotkeys_, captureHotkeyEdit_)) return false;
+bool SettingsWindow::validateCaptureHotkey(const QString &hotkey, const QString &summon, const QStringList &phraseHotkeys) {
+    if (hotkey.isEmpty()) return true;
+    // 普通模式下也收只有增强模式才认的写法，存着不注册、显示已失效
+    if (!validateHotkey(hotkey, enhancedHotkeyCheck_->isChecked(), false, hotkeys_, captureHotkeyEdit_, nullptr, otherHotkeyUses(false, summon, phraseHotkeys))) return false;
     // validateHotkey 只和短语快捷键查重，呼出快捷键要自己比
-    if (sequence == hotkeyEdit_->keySequence() || sequence.toString() == Settings::hotkey()) {
+    if (hotkey == summon || hotkey == Settings::hotkey()) {
         QMessageBox::warning(captureHotkeyEdit_, "快捷键不合规", "不能和呼出主窗口的快捷键相同  ");
         return false;
     }
     return true;
+}
+
+QVector<HotkeyUse> SettingsWindow::otherHotkeyUses(bool forSummon, const QString &otherValue, const QStringList &phraseHotkeys) const {
+    // 注册表里的呼出、存短语快捷键还是旧值，用调用方给的（输入框里正在改的、或切换模式时转换后的）
+    QVector<HotkeyUse> uses;
+    if (!otherValue.isEmpty()) uses.append({otherValue, forSummon ? "“把选中的文字存为新短语”" : "呼出主窗口"});
+    for (int i = 0; i < phraseHotkeys.size(); ++i) {
+        if (phraseHotkeys[i].isEmpty()) continue;
+        const QString owner = hotkeys_.phraseOwner(i);
+        uses.append({phraseHotkeys[i], owner.isEmpty() ? QString("第 %1 条短语").arg(i + 1) : owner});
+    }
+    return uses;
+}
+
+QStringList SettingsWindow::currentPhraseHotkeys() const {
+    QStringList hotkeys;
+    const PhraseList *list = mainWindow_->phraseList();
+    for (int i = 0; i < list->count(); ++i)
+        hotkeys.append(PhraseItem::hotkey(list->item(i)));
+    return hotkeys;
+}
+
+void SettingsWindow::updateEnhancedOnlyHint() {
+    // 短语还是当前模式的写法，按复选框的目标模式换算后再数，和应用后一致
+    const int count = countSleepingHotkeys(QStringList{hotkeyEdit_->hotkey(), captureHotkeyEdit_->hotkey()} + currentPhraseHotkeys(), enhancedHotkeyCheck_->isChecked());
+    enhancedOnlyHint_->setText(QString("有 %1 条快捷键已失效。").arg(count));
+    enhancedOnlyHint_->setVisible(count > 0);
 }
 
 // 和 GetWindowRect 一样含透明拖拽边，但不依赖窗口当前的实际几何

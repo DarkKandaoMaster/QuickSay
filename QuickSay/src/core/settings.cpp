@@ -118,6 +118,7 @@ QJsonObject defaults() {
     c[CaptureHotkey] = ""; // 默认不启用，免得占掉别的程序的快捷键
     c[SearchOnSummon] = false;
     c[StopOutputOnSwitch] = true; // 短语里用 <press Alt+Tab> 之类故意切窗口的人自己去设置里关掉
+    c[EnhancedHotkey] = false;
     c[Version] = kAppVersion;
     return c;
 }
@@ -180,6 +181,7 @@ void Settings::upgrade(QJsonObject &c) {
     fill(CaptureHotkey, "");
     fill(SearchOnSummon, false);
     fill(StopOutputOnSwitch, true);
+    fill(EnhancedHotkey, false);
     c[Version] = kAppVersion; // 上面已经升级成当前格式了
 }
 
@@ -437,6 +439,12 @@ int Settings::toolTipDelayMs() {
 }
 void Settings::setToolTipDelayMs(int value) {
     setValue(SettingsKey::ToolTipDelay, value);
+}
+bool Settings::enhancedHotkey() {
+    return boolValue(SettingsKey::EnhancedHotkey, false);
+}
+void Settings::setEnhancedHotkey(bool value) {
+    setValue(SettingsKey::EnhancedHotkey, value);
 }
 
 bool Settings::readRunAsAdminFromFile() {

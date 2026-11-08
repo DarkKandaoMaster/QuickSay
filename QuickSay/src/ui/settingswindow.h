@@ -1,12 +1,16 @@
 #pragma once
 
+#include "hotkey/globalhotkey.h"
+
 #include <QSize>
+#include <QVector>
 #include <QWidget>
 
+class HotkeyEdit;
 class HotkeyRegistry;
 class MainWindow;
 class QCheckBox;
-class QKeySequenceEdit;
+class QLabel;
 class QPushButton;
 class QSpinBox;
 class QTabWidget;
@@ -49,8 +53,13 @@ class SettingsWindow : public QWidget {
     QSize outerSize();
     // 按窗口样式和 DPI 算出来的外框比客户区多出的尺寸
     QSize computedBorder();
-    // “把选中的文字存为新短语”快捷键能不能用：空的表示不启用，算合规；不合规时已经弹过警告
-    bool validateCaptureHotkey(const QKeySequence &sequence);
+    // “把选中的文字存为新短语”快捷键能不能用：空的表示不启用，算合规；不合规时已经弹过警告。
+    // summon、phraseHotkeys 是拿来比的呼出快捷键和各行短语快捷键（切换模式时是转换后的写法）
+    bool validateCaptureHotkey(const QString &hotkey, const QString &summon, const QStringList &phraseHotkeys);
+    // 校验呼出（forSummon）或存短语快捷键时拿来查冲突的其它快捷键：另一个快捷键（otherValue）+ 各行短语快捷键
+    QVector<HotkeyUse> otherHotkeyUses(bool forSummon, const QString &otherValue, const QStringList &phraseHotkeys) const;
+    QStringList currentPhraseHotkeys() const; // 按行号排，没设的是空串
+    void updateEnhancedOnlyHint();
     void fitToTargetSize(const QSize &border);
 
     QuickSayApp *app_;
@@ -85,8 +94,10 @@ class SettingsWindow : public QWidget {
     QCheckBox *arrowPassthroughCheck_ = nullptr;
     QCheckBox *arrowCtrlCheck_ = nullptr;
     QWidget *arrowCtrlRow_ = nullptr;
-    QKeySequenceEdit *hotkeyEdit_ = nullptr;
-    QKeySequenceEdit *captureHotkeyEdit_ = nullptr;
+    HotkeyEdit *hotkeyEdit_ = nullptr;
+    HotkeyEdit *captureHotkeyEdit_ = nullptr;
+    QCheckBox *enhancedHotkeyCheck_ = nullptr;
+    QLabel *enhancedOnlyHint_ = nullptr;
     QCheckBox *autoStartCheck_ = nullptr;
     QCheckBox *runAsAdminCheck_ = nullptr;
     QCheckBox *checkUpdatesCheck_ = nullptr;

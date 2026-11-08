@@ -21,6 +21,7 @@ SOURCES += \
     src/core/settings.cpp \
     src/hotkey/globalhotkey.cpp \
     src/hotkey/hotkeyinput.cpp \
+    src/hotkey/hotkeyspec.cpp \
     src/main.cpp \
     src/output/keyinjector.cpp \
     src/output/outputparser.cpp \
@@ -47,6 +48,7 @@ HEADERS += \
     src/core/version.h \
     src/hotkey/globalhotkey.h \
     src/hotkey/hotkeyinput.h \
+    src/hotkey/hotkeyspec.h \
     src/output/keyinjector.h \
     src/output/outputparser.h \
     src/output/outputrunner.h \

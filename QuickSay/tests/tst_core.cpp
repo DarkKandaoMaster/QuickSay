@@ -444,8 +444,9 @@ class CoreTest : public QObject {
 };
 
 QObject *createUiTest(); // tst_ui.cpp
+QObject *createHotkeyTest(); // tst_hotkey.cpp
 
-// 两组测试跑在同一个程序里。窗口子系统的 exe 在命令行里看不到输出，所以默认各写一个结果文件到 build/
+// 几组测试跑在同一个程序里。窗口子系统的 exe 在命令行里看不到输出，所以默认各写一个结果文件到 build/
 int main(int argc, char **argv) {
     QApplication app(argc, argv); // 会吃掉 -platform offscreen 之类的 Qt 参数
     const QStringList args = QCoreApplication::arguments();
@@ -458,6 +459,8 @@ int main(int argc, char **argv) {
     int failures = run(&core, "result_core");
     std::unique_ptr<QObject> ui(createUiTest());
     failures += run(ui.get(), "result_ui");
+    std::unique_ptr<QObject> hotkey(createHotkeyTest());
+    failures += run(hotkey.get(), "result_hotkey");
     return failures;
 }
 

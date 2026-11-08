@@ -2,6 +2,8 @@
 
 #include "core/groupmodel.h"
 #include "core/phrase.h"
+#include "core/settings.h"
+#include "hotkey/hotkeyspec.h"
 #include "output/outputrunner.h"
 #include "ui/grouppanel.h"
 #include "ui/mainwindow.h"
@@ -43,7 +45,7 @@ QString describe(const QListWidgetItem *item) {
     QString name = PhraseItem::remark(item);
     if (name.isEmpty()) name = PhraseItem::text(item).section('\n', 0, 0);
     if (name.size() > 30) name = name.left(30) + "…";
-    if (!PhraseItem::hotkey(item).isEmpty()) name += "（快捷键 " + PhraseItem::hotkey(item) + "）";
+    if (!PhraseItem::hotkey(item).isEmpty()) name += "（快捷键 " + hotkeyStatusText(PhraseItem::hotkey(item), Settings::enhancedHotkey()) + "）";
     return name;
 }
 

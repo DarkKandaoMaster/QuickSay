@@ -19,20 +19,10 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QSystemTrayIcon>
-#include <QTranslator>
 #include <QWinEventNotifier>
 
 #include <windows.h>
 #include <wtsapi32.h>
-
-// 程序没带 Qt 的翻译文件，快捷键输入框空着时会显示英文的 “Press shortcut”。
-// 只翻这一句，不值得为它带一整套 qm。要在建任何窗口之前装上。
-class BuiltinTranslator : public QTranslator {
-  public:
-    using QTranslator::QTranslator;
-    bool isEmpty() const override;
-    QString translate(const char *context, const char *sourceText, const char *disambiguation, int n) const override;
-};
 
 // 进程级的 Win32 消息处理：
 //   - 锁屏、注销、会话断开、睡眠时立即停止正在进行的高级输入
@@ -61,10 +51,10 @@ QuickSayApp::QuickSayApp(bool autostarted) {
         if (mainWindow_) mainWindow_->summonByUser();
     });
 
-    qApp->installTranslator(new BuiltinTranslator(this)); // 要赶在建任何窗口之前，见 BuiltinTranslator
     qApp->setQuitOnLastWindowClosed(false); // 关窗口只是收到托盘
     Settings::load();
     Settings::save(); // 立即保存一次，把老版本缺的字段补上
+    GlobalHotkey::setEnhancedMode(Settings::enhancedHotkey()); // 赶在 MainWindow 注册短语快捷键之前
     // 纠正程序挪过位置后过期的路径，保证注册表项和计划任务互斥。不打扰模式：这里绝不弹 UAC
     // Debug 版不做：开发时一启动就会把开机自启改指到 build/debug，或者把日常在用那份的自启删掉
 #ifndef QT_DEBUG
@@ -84,11 +74,11 @@ QuickSayApp::QuickSayApp(bool autostarted) {
     });
 
     // 短语快捷键在 MainWindow 里已经注册过，呼出快捷键排在它们之后注册
-    auto *showHotkey = new GlobalHotkey(QKeySequence(Settings::hotkey()), true, &hotkeys_);
+    auto *showHotkey = new GlobalHotkey(Settings::hotkey(), true, &hotkeys_);
     connect(showHotkey, &GlobalHotkey::activated, mainWindow_.get(), &MainWindow::toggleFromHotkey);
     hotkeys_.setShowHotkey(showHotkey);
-    const QKeySequence captureSequence(Settings::captureHotkey());
-    auto *captureHotkey = new GlobalHotkey(captureSequence, !captureSequence.isEmpty(), &hotkeys_); // 空的不注册，QHotkey 注册空快捷键会报警告
+    const QString captureSequence = Settings::captureHotkey();
+    auto *captureHotkey = new GlobalHotkey(captureSequence, !captureSequence.isEmpty(), &hotkeys_); // 空的不注册
     connect(captureHotkey, &GlobalHotkey::activated, this, &QuickSayApp::captureSelection);
     hotkeys_.setCaptureHotkey(captureHotkey);
 
@@ -160,7 +150,7 @@ void QuickSayApp::setHotkeysRegistered(bool registered) {
     if (!registered) hotkeys_.setPhraseHotkeysRegistered(false);
     if (GlobalHotkey *showHotkey = hotkeys_.showHotkey()) showHotkey->setRegistered(registered);
     GlobalHotkey *captureHotkey = hotkeys_.captureHotkey();
-    if (captureHotkey && !captureHotkey->shortcut().isEmpty()) captureHotkey->setRegistered(registered);
+    if (captureHotkey && !captureHotkey->hotkey().isEmpty()) captureHotkey->setRegistered(registered);
     if (registered) hotkeys_.setPhraseHotkeysRegistered(true);
 }
 
@@ -200,21 +190,15 @@ void QuickSayApp::restartAfterImport(QWidget *errorDialogParent) {
     qApp->quit();
 }
 
-bool BuiltinTranslator::isEmpty() const {
-    return false; // 返回 true 的话 Qt 根本不来问
-}
-
-QString BuiltinTranslator::translate(const char *context, const char *sourceText, const char *, int) const {
-    if (qstrcmp(context, "QKeySequenceEdit") == 0 && qstrcmp(sourceText, "Press shortcut") == 0) return QStringLiteral("请按下快捷键");
-    return QString(); // 空串表示不翻，用原文
-}
-
 bool AppNativeEventFilter::nativeEventFilter(const QByteArray &, void *message, qintptr *result) {
     const MSG *msg = static_cast<MSG *>(message);
     if (msg->message == WM_WTSSESSION_CHANGE) {
         if (msg->wParam == WTS_SESSION_LOCK || msg->wParam == WTS_SESSION_LOGOFF || msg->wParam == WTS_CONSOLE_DISCONNECT || msg->wParam == WTS_REMOTE_DISCONNECT) OutputRunner::stop();
+        // 锁屏期间的按键在安全桌面上，钩子收不到（Win+L 的 Win 松开就丢了），锁屏和解锁时都把快捷键状态机清掉
+        HotkeyHook::resetState();
     } else if (msg->message == WM_POWERBROADCAST && msg->wParam == PBT_APMSUSPEND) { // 睡眠和休眠都会先收到它
         OutputRunner::stop();
+        HotkeyHook::resetState();
     } else if (msg->message == WM_ENDSESSION && msg->wParam) {
         // 关机、注销时处理完这条消息进程就会被结束，事件循环里排着的延迟保存等不到了
         Settings::flushPendingSave();

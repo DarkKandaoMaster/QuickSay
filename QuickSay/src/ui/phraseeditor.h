@@ -2,9 +2,9 @@
 
 #include <QWidget>
 
+class HotkeyEdit;
 class HotkeyRegistry;
 class MainWindow;
-class QKeySequenceEdit;
 class QListWidgetItem;
 class QPlainTextEdit;
 class QPushButton;
@@ -42,7 +42,7 @@ class PhraseEditorWindow : public QWidget {
     HotkeyRegistry &hotkeys_;
     QPlainTextEdit *textEdit_;
     QPlainTextEdit *remarkEdit_;
-    QKeySequenceEdit *hotkeyEdit_;
+    HotkeyEdit *hotkeyEdit_;
     QPushButton *cancelButton_;
 
     QString group_; // 添加模式：新短语所属分组

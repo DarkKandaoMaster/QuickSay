@@ -14,7 +14,6 @@
 #include <QFileInfo>
 #include <QImageReader>
 #include <QKeyEvent>
-#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QMimeData>
 #include <QPlainTextEdit>
@@ -84,7 +83,7 @@ PhraseEditorWindow::PhraseEditorWindow(Mode mode, MainWindow *mainWindow, Hotkey
     auto *remarkLabel = new QLabel("备注：", this);
     remarkEdit_ = new QPlainTextEdit(this);
     auto *hotkeyLabel = new QLabel("快捷键：", this);
-    hotkeyEdit_ = new QKeySequenceEdit(this);
+    hotkeyEdit_ = new HotkeyEdit(hotkeys_, nullptr, this);
     auto *clearButton = new QPushButton("清空", this);
     cancelButton_ = new QPushButton("取消", this);
     auto *confirmButton = new QPushButton(adding ? "添加" : "修改", this);
@@ -108,10 +107,9 @@ PhraseEditorWindow::PhraseEditorWindow(Mode mode, MainWindow *mainWindow, Hotkey
     connect(helpButton, &QPushButton::clicked, this, [this]() {
         showAdvancedInputHelp(this);
     });
-    connect(clearButton, &QPushButton::clicked, hotkeyEdit_, &QKeySequenceEdit::clear);
+    connect(clearButton, &QPushButton::clicked, hotkeyEdit_, &HotkeyEdit::clear);
     connect(cancelButton_, &QPushButton::clicked, this, &QWidget::close);
     connect(confirmButton, &QPushButton::clicked, this, &PhraseEditorWindow::accept);
-    hotkeyEdit_->installEventFilter(new HotkeyEditFilter(hotkeyEdit_, hotkeys_, nullptr, this));
 
     qApp->installEventFilter(this); // Esc 不管焦点在哪个输入框里都等同于取消
 }
@@ -123,6 +121,7 @@ PhraseEditorWindow::~PhraseEditorWindow() {
 void PhraseEditorWindow::clearFields() {
     textEdit_->clear();
     remarkEdit_->clear();
+    hotkeyEdit_->setEnhancedMode(GlobalHotkey::enhancedMode()); // 设置里可能刚切换过
     hotkeyEdit_->clear();
 }
 
@@ -145,7 +144,7 @@ void PhraseEditorWindow::openForEdit(QListWidgetItem *item) {
     item_ = item;
     textEdit_->setPlainText(PhraseItem::text(item));
     remarkEdit_->setPlainText(PhraseItem::remark(item));
-    hotkeyEdit_->setKeySequence(QKeySequence(PhraseItem::hotkey(item)));
+    hotkeyEdit_->setHotkey(PhraseItem::hotkey(item));
     showAtSavedPosition();
     textEdit_->setFocus();
     textEdit_->selectAll();
@@ -161,15 +160,16 @@ void PhraseEditorWindow::accept() {
 }
 
 void PhraseEditorWindow::acceptAdd() {
-    const QKeySequence sequence = hotkeyEdit_->keySequence();
-    if (!sequence.isEmpty() && !validateHotkey(sequence, hotkeys_, hotkeyEdit_)) {
+    const QString hotkey = hotkeyEdit_->hotkey();
+    // 普通模式下也收只有增强模式才认的写法（mustWorkNow = false），存着不注册、显示已失效
+    if (!hotkey.isEmpty() && !validateHotkey(hotkey, GlobalHotkey::enhancedMode(), false, hotkeys_, hotkeyEdit_, nullptr, hotkeys_.uses({}))) {
         hotkeyEdit_->clear(); // 窗口不关，让用户重新录
         return;
     }
     const QString text = textEdit_->toPlainText();
     if (!text.isEmpty()) {
         PhraseList *list = mainWindow_->phraseList();
-        QListWidgetItem *item = PhraseItem::create(text, remarkEdit_->toPlainText(), group_, sequence.toString());
+        QListWidgetItem *item = PhraseItem::create(text, remarkEdit_->toPlainText(), group_, hotkey);
         if (insertAfterRow_ >= 0 && insertAfterRow_ < list->count()) list->insertItem(insertAfterRow_ + 1, item);
         else list->addItem(item);
         mainWindow_->commitPhraseChanges();
@@ -182,13 +182,14 @@ void PhraseEditorWindow::acceptEdit() {
         close();
         return;
     }
-    const QKeySequence sequence = hotkeyEdit_->keySequence();
+    const QString hotkey = hotkeyEdit_->hotkey();
     const GlobalHotkey *ownHotkey = hotkeys_.phraseHotkeyAt(mainWindow_->phraseList()->row(item_)); // 和自己原来的快捷键不算冲突
-    if (!sequence.isEmpty() && !validateHotkey(sequence, hotkeys_, hotkeyEdit_, ownHotkey)) {
-        hotkeyEdit_->setKeySequence(QKeySequence(PhraseItem::hotkey(item_)));
+    // 没改快捷键就不校验：增强快捷键关着时，原来那条只有增强模式才认的快捷键照样留着
+    if (!hotkey.isEmpty() && hotkey != PhraseItem::hotkey(item_) && !validateHotkey(hotkey, GlobalHotkey::enhancedMode(), false, hotkeys_, hotkeyEdit_, ownHotkey, hotkeys_.uses({ownHotkey}))) {
+        hotkeyEdit_->setHotkey(PhraseItem::hotkey(item_));
         return;
     }
-    PhraseItem::setHotkey(item_, sequence.toString());
+    PhraseItem::setHotkey(item_, hotkey);
     const QString text = textEdit_->toPlainText();
     if (!text.isEmpty()) PhraseItem::setText(item_, text);
     PhraseItem::setRemark(item_, remarkEdit_->toPlainText());
